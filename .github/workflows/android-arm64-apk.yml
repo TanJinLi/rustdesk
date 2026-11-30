@@ -2,8 +2,9 @@
 #
 # The steps mirror the aarch64 leg of `build-rustdesk-android` in flutter-build.yml. When that
 # job changes upstream (tool versions, vcpkg commit, build scripts), update this file to match.
-# Nothing is published as a release and no signing secrets are needed: the APK is signed with
-# the runner's debug key, so it installs with `adb install`, but each run uses a new key.
+# Nothing is published as a release. The APK is debug-signed: with the repository secret
+# FORK_DEBUG_KEYSTORE_BASE64 (a base64 debug keystore) every run uses that one key; without it
+# each run gets a throwaway key and its APK cannot update an earlier install.
 name: Android arm64 APK (fork)
 
 on:
@@ -169,6 +170,23 @@ jobs:
           mkdir -p "./flutter/android/app/src/main/jniLibs/${ANDROID_ABI}"
           cp "./target/${RUST_TARGET}/release/liblibrustdesk.so" "./flutter/android/app/src/main/jniLibs/${ANDROID_ABI}/librustdesk.so"
 
+      # Gradle's debug signing config reads ~/.android/debug.keystore (password "android", alias
+      # "androiddebugkey") and makes a throwaway one when it is missing. Putting the fork's own
+      # keystore there gives every build the same signer, so a new APK installs over the last one.
+      - name: Use the fork's persistent debug keystore
+        shell: bash
+        env:
+          FORK_DEBUG_KEYSTORE_BASE64: ${{ secrets.FORK_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${FORK_DEBUG_KEYSTORE_BASE64}" ]; then
+            dir="${ANDROID_USER_HOME:-$HOME/.android}"
+            mkdir -p "$dir"
+            echo "${FORK_DEBUG_KEYSTORE_BASE64}" | base64 -d > "$dir/debug.keystore"
+            echo "Using the fork keystore at $dir/debug.keystore"
+          else
+            echo "::warning::Secret FORK_DEBUG_KEYSTORE_BASE64 is not set: this APK gets a throwaway signing key and will not install over an earlier build."
+          fi
+
       - name: Build apk
         shell: bash
         env:
@@ -187,6 +205,9 @@ jobs:
           mkdir -p apk-out
           mv flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "apk-out/rustdesk-${VERSION}-aarch64-${GITHUB_SHA::8}.apk"
           ls -l apk-out
+          # Print the signer so a run's log shows which key the APK carries.
+          "$(ls -d /usr/local/lib/android/sdk/build-tools/* | tail -n 1)/apksigner" verify --print-certs apk-out/*.apk | grep -E 'certificate (DN|SHA-256)' \
+            || echo "::warning::Could not print the APK signer"
 
       - name: Upload apk
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
