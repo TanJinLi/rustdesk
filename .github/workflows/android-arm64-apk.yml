@@ -181,7 +181,12 @@ jobs:
           if [ -n "${FORK_DEBUG_KEYSTORE_BASE64}" ]; then
             dir="${ANDROID_USER_HOME:-$HOME/.android}"
             mkdir -p "$dir"
-            echo "${FORK_DEBUG_KEYSTORE_BASE64}" | base64 -d > "$dir/debug.keystore"
+            # Strip line breaks and spaces first: a secret saved from Windows can end in CRLF,
+            # which `base64 -d` rejects as invalid input.
+            printf '%s' "${FORK_DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n\t ' | base64 -d > "$dir/debug.keystore"
+            # Fail here, not deep inside Gradle, if the secret does not hold a usable keystore.
+            /usr/lib/jvm/java-17-openjdk-amd64/bin/keytool -list -keystore "$dir/debug.keystore" \
+              -storepass android -alias androiddebugkey > /dev/null
             echo "Using the fork keystore at $dir/debug.keystore"
           else
             echo "::warning::Secret FORK_DEBUG_KEYSTORE_BASE64 is not set: this APK gets a throwaway signing key and will not install over an earlier build."
